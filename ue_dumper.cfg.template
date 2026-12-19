@@ -1,0 +1,41 @@
+# ue_dumper.cfg  -  every value below is build-dependent and intentionally EMPTY.
+# Fill them from your own artefacts for ONE specific build; record the build next to them.
+# Numbers: decimal or 0x hex. Source of each value is noted so you know what to confirm in ReClass/IDA.
+#
+# build: <game build / libUE4.so SHA-256 here>
+
+module =                 # file name of the engine library, e.g. the .so that holds GNames/GObjects
+out_dir =                # optional; defaults to the folder of this library (must be writable by the game)
+start_delay_ms =         # optional, default 30000; wait for the engine to finish booting
+
+names_layout =           # chunked (TNameEntryArray, older UE4) or pool (FNamePool, UE 4.23+)
+objects_layout =         # fixed (TArray<FUObjectItem>, older UE4) or chunked (FChunkedFixedUObjectArray)
+
+gnames_rva =             # RVA of the GNames global (or of the pointer to it, see deref). RVA, not file offset.
+gnames_deref =           # 1 if that address holds a pointer to the array/pool, 0 if the array/pool lives there
+gobjects_rva =           # RVA of GUObjectArray (or of a pointer to it)
+gobjects_deref =         # 1 / 0 as above
+
+uobject_class_off =      # UObject::ClassPrivate
+uobject_name_off =       # UObject::NamePrivate (FName: int32 ComparisonIndex, then int32 Number)
+uobject_outer_off =      # UObject::OuterPrivate
+
+# --- names_layout = chunked ---
+names_chunks_off =       # offset of the chunk-pointer array inside the TNameEntryArray
+names_per_chunk =        # names per chunk
+names_entry_index_off =  # FNameEntry: offset of the int32 index field
+names_entry_str_off =    # FNameEntry: offset of the character data
+names_index_shift =      # 0, or 1 when the stored index is (id << 1 | wideFlag)
+
+# --- names_layout = pool ---
+pool_blocks_off =        # FNamePool: offset of the Blocks[] pointer array
+pool_stride =            # bytes per name-index step inside a block
+pool_entry_str_off =     # FNameEntry: offset of the characters after the 2-byte header
+
+# --- objects ---
+objobjects_off =         # offset of ObjObjects inside GUObjectArray
+items_ptr_off =          # inside ObjObjects: fixed -> Data pointer, chunked -> Objects (FUObjectItem**)
+num_off =                # inside ObjObjects: int32 element count (fixed: ArrayNum, chunked: NumElements)
+item_size =              # sizeof(FUObjectItem)
+item_object_off =        # FUObjectItem: offset of the UObject*
+objects_per_chunk =      # chunked only: elements per chunk
