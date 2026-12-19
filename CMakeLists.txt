@@ -9,7 +9,7 @@ set(CMAKE_CXX_VISIBILITY_PRESET hidden)
 
 option(UE_DUMPER_UI "Build the on-screen ImGui panel (Android only)" ON)
 
-add_library(ue_dumper SHARED src/entry.cpp)
+add_library(ue_dumper SHARED entry.cpp)
 target_compile_options(ue_dumper PRIVATE -Wall -Wextra)
 find_package(Threads REQUIRED)
 target_link_libraries(ue_dumper PRIVATE dl Threads::Threads)
@@ -23,7 +23,7 @@ if(ANDROID)
     FetchContent_Declare(imgui URL https://github.com/ocornut/imgui/archive/refs/tags/v1.90.9.zip)
     FetchContent_MakeAvailable(imgui)
     target_sources(ue_dumper PRIVATE
-      src/ui.cpp
+      ui.cpp
       ${imgui_SOURCE_DIR}/imgui.cpp
       ${imgui_SOURCE_DIR}/imgui_draw.cpp
       ${imgui_SOURCE_DIR}/imgui_tables.cpp
