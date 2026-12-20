@@ -4,6 +4,7 @@
 
 #include <chrono>
 #include <cinttypes>
+#include <cstring>
 #include <fstream>
 #include <sstream>
 #include <string>
@@ -142,10 +143,14 @@ void worker() {
 
     mem::Reader reader;
     if (!reader.open()) {
-        shared::setPhase("cannot open /proc/self/mem");
-        ulog::write("cannot open /proc/self/mem");
+        shared::setPhase("no working memory reader");
+        ulog::write("no working memory reader: /proc/self/mem open errno=%d (%s), selftest failed=%d, pipe errno=%d",
+                    reader.openErrno(), std::strerror(reader.openErrno()),
+                    reader.procMemSelfTestFailed() ? 1 : 0, reader.pipeErrno());
         return;
     }
+    ulog::write("memory reader: %s (/proc/self/mem open errno=%d %s, selftest failed=%d)", reader.modeName(),
+                reader.openErrno(), std::strerror(reader.openErrno()), reader.procMemSelfTestFailed() ? 1 : 0);
 
     if (manual) {
         Config cfg = *manual;
