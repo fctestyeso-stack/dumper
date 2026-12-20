@@ -73,6 +73,49 @@ inline std::optional<std::vector<Range>> writableSegments(const mem::Reader& r, 
     return out;
 }
 
+// Fallback for when the ELF header in memory is unreadable or has been wiped: rebuild the image extent
+// and the writable ranges from /proc/self/maps. The image is the run of contiguous mappings that starts
+// at `base` and is backed by the module file, plus one read-write anonymous mapping right after it (.bss).
+inline std::optional<std::vector<Range>> writableSegmentsFromMaps(const std::string& moduleBaseName, uint64_t base,
+                                                                  uint64_t& imageEnd) {
+    struct Line { uint64_t start, end; std::string perms, name; bool anon; };
+    std::ifstream maps("/proc/self/maps");
+    if (!maps) return std::nullopt;
+    std::vector<Line> lines;
+    std::string text;
+    while (std::getline(maps, text)) {
+        uint64_t s = 0, e = 0, off = 0;
+        char perms[8] = {};
+        int pathPos = 0;
+        if (std::sscanf(text.c_str(), "%" SCNx64 "-%" SCNx64 " %7s %" SCNx64 " %*s %*s %n", &s, &e, perms, &off, &pathPos) < 4)
+            continue;
+        std::string path = pathPos > 0 ? text.substr(static_cast<size_t>(pathPos)) : std::string{};
+        const size_t slash = path.find_last_of('/');
+        lines.push_back({s, e, perms, slash == std::string::npos ? path : path.substr(slash + 1), path.empty() || path.rfind("[anon:", 0) == 0});
+    }
+    size_t i = 0;
+    while (i < lines.size() && lines[i].start != base) ++i;
+    if (i == lines.size()) return std::nullopt;
+    std::vector<Range> out;
+    uint64_t prevEnd = base;
+    int anonSeen = 0;
+    for (; i < lines.size() && lines[i].start == prevEnd; ++i) {
+        const Line& l = lines[i];
+        if (l.name == moduleBaseName) {
+            // file-backed part of the module
+        } else if (l.anon && anonSeen == 0 && l.perms.size() >= 2 && l.perms[0] == 'r' && l.perms[1] == 'w') {
+            ++anonSeen;  // .bss
+        } else {
+            break;
+        }
+        prevEnd = l.end;
+        if (l.perms.size() >= 2 && l.perms[1] == 'w') out.push_back({l.start, l.end});
+    }
+    imageEnd = prevEnd;
+    if (out.empty()) return std::nullopt;
+    return out;
+}
+
 // Finds GNames, GObjects and the UObject field offsets of a UE4 build by structure, not by signature:
 //  - names: a TNameEntryArray whose entry 0 is "None" and entry 1 is "ByteProperty"
 //  - objects: an object array whose slots point at objects with vtables inside the module, then the
@@ -121,6 +164,18 @@ private:
         }
     }
 
+    // Diagnostic only: counts pointers whose target starts like the first entry of an FNamePool block
+    // (2-byte header with length 4 and not wide, then "None"). Does not affect what the finder returns.
+    void poolProbe(uint64_t slot, uint64_t v) {
+        uint8_t b[8];
+        if (!r_.read(v, b, sizeof b)) return;
+        uint16_t hdr;
+        std::memcpy(&hdr, b, 2);
+        if ((hdr & 1) != 0 || (hdr >> 6) != 4 || std::memcmp(b + 2, "None", 4) != 0) return;
+        ++poolLikeCount_;
+        if (poolLikeRvas_.size() < 8) poolLikeRvas_.push_back(slot - base_);
+    }
+
     std::optional<NamesHit> testNamesAt(uint64_t A) const {
         for (uint32_t co = 0; co <= 0x20; co += 8) {
             const auto c0 = r_.read<uint64_t>(A + co);
@@ -156,7 +211,12 @@ private:
     std::string findNames(uint64_t& namesAddr) {
         std::optional<NamesHit> hit;
         uint64_t hitAddr = 0;
+        slotsScanned_ = 0;
+        poolLikeCount_ = 0;
+        poolLikeRvas_.clear();
         forEachPtrSlot([&](uint64_t slot, uint64_t v) {
+            ++slotsScanned_;
+            poolProbe(slot, v);
             for (int deref = 1; deref >= 0; --deref) {
                 const uint64_t A = deref ? v : slot;
                 auto h = testNamesAt(A);
@@ -173,8 +233,14 @@ private:
             }
             return true;
         });
-        if (!hit) return "GNames not found: no chunked TNameEntryArray with None/ByteProperty at entries 0/1 "
-                         "(engine may be UE 4.23+ FNamePool, or the engine is not initialised yet)";
+        if (!hit) {
+            std::string msg = "GNames not found: no chunked TNameEntryArray with None/ByteProperty at entries 0/1 "
+                              "(engine may be UE 4.23+ FNamePool, or the engine is not initialised yet); scanned " +
+                              std::to_string(slotsScanned_) + " pointer slots; FNamePool-style first entries (len 4, \"None\"): " +
+                              std::to_string(poolLikeCount_);
+            for (uint64_t rva : poolLikeRvas_) msg += " slot RVA 0x" + toHex(rva);
+            return msg;
+        }
         cfg_.gnamesRva = hit->slot - base_;
         cfg_.gnamesDeref = hit->deref;
         cfg_.nChunksOff = hit->co; cfg_.nEntryIndexOff = hit->io; cfg_.nEntryStrOff = hit->so;
@@ -364,6 +430,9 @@ private:
     Config cfg_;
     std::unique_ptr<ChunkedNames> names_;
     std::vector<std::string> evidence_;
+    uint64_t slotsScanned_ = 0;
+    uint64_t poolLikeCount_ = 0;
+    std::vector<uint64_t> poolLikeRvas_;
     uint32_t internalIndexOff_ = 0;
 };
 

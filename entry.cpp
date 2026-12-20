@@ -90,8 +90,22 @@ std::string runOnce(const mem::Reader& reader, const mem::ModuleInfo& mod, const
     ue::MapIndex maps;
     uint64_t imageEnd = 0;
     if (!maps.load()) return "cannot parse /proc/self/maps";
-    const auto segs = ue::writableSegments(reader, mod.base, imageEnd);
-    if (!segs) return "cannot read ELF program headers of the module";
+    auto segs = ue::writableSegments(reader, mod.base, imageEnd);
+    if (!segs) {
+        static bool logged = false;
+        uint8_t head[16] = {};
+        const size_t got = reader.readSome(mod.base, head, sizeof head);
+        if (!logged) {
+            char hex[16 * 3 + 1] = {};
+            for (size_t i = 0; i < got && i < sizeof head; ++i) std::snprintf(hex + i * 3, 4, "%02x ", head[i]);
+            ulog::write("ELF header not usable at base 0x%" PRIx64 ": read %zu bytes: %s- using /proc/self/maps instead",
+                        mod.base, got, hex);
+        }
+        segs = ue::writableSegmentsFromMaps(moduleName, mod.base, imageEnd);
+        if (!segs) return "cannot determine the module image: ELF header unusable and the /proc/self/maps fallback found nothing";
+        if (!logged) ulog::write("image from maps: end=0x%" PRIx64 ", writable ranges=%zu", imageEnd, segs->size());
+        logged = true;
+    }
 
     ue::OffsetFinder finder(reader, maps, mod.base, imageEnd, *segs);
     Config cfg;
